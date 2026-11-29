@@ -36,7 +36,9 @@ final class LightpinkyLink: PhoneLink {
     phone = Phone(matches[0])
   }
 
-  func frame(wait: Double) throws -> CGImage? { try phone.videoFrame(wait: wait, maxAge: 2) }
+  func frame(wait: Double) throws -> CGImage? {
+    try phone.videoFrame(wait: wait, maxAge: 2, reconnect: false)
+  }
   func status() throws -> (orientation: String, locked: Bool) {
     (try phone.orientation(), try phone.power()["Locked"] as? Bool ?? false)
   }

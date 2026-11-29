@@ -1,8 +1,15 @@
 import AppKit
 import Foundation
+import LightpinkyCore
 import PhoneMirrorKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  private enum PauseReason {
+    case user
+    case locked
+    case taken(String)
+  }
+
   private let session: PhoneSession
   private var window: NSWindow!
   private var mirrorView: MirrorView!
@@ -12,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var streamRunning = false
   private var locked = false
   private var isResetting = false
+  private var pauseReason: PauseReason?
   private var lastFrameAt = 0.0
   private var lastFPS = 0.0
   private var activeOp: (label: String, startedAt: Double)?
@@ -78,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     submenu("iPhone", [
       item("Unlock", #selector(unlock), "u"),
       item("Lock", #selector(pressLock), "l"),
+      item("Pause / Resume", #selector(togglePause), "p"),
       .separator(),
       item("Reset Tunnel…", #selector(hardResetTunnel), "r", [.command, .shift]),
     ])
@@ -246,9 +255,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       text = err.text
       tip = "\(err.text)\nTip: ⇧⌘R Reset Tunnel"
     } else if mirrorView.paused {
-      color = .systemGray
-      text = "Locked · ⌘U to unlock"
-      tip = "Display stream paused so the phone can sleep. Click to wake, ⌘U to unlock."
+      switch pauseReason {
+      case .user:
+        color = .systemGray
+        text = "Paused · ⌘P or click"
+        tip = "Stream paused so another Mac can use the phone. Press ⌘P or click to resume."
+      case .taken(let detail):
+        color = .systemOrange
+        text = "In use elsewhere · click"
+        tip = "\(detail)\nPause the other Mac first, then click or press ⌘P to reconnect."
+      case .locked, nil:
+        color = .systemGray
+        text = "Locked · ⌘U to unlock"
+        tip = "Display stream paused so the phone can sleep. Click to wake, ⌘U to unlock."
+      }
     } else if lastFrameAt == 0 {
       color = .systemYellow
       text = "Connecting…"
@@ -346,12 +366,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   @objc private func pressLock() {
     // The video stream wakes the display, so stop reading frames until asked.
+    pauseReason = .locked
     mirrorView.paused = true
     beginOp("Locking…")
     perform("Lock") { [weak self] link in
       try link.lock()
       self?.endOp()
     }
+  }
+
+  @objc private func togglePause() {
+    if mirrorView.paused {
+      resume()
+    } else {
+      pause(reason: .user)
+    }
+  }
+
+  private func pause(reason: PauseReason) {
+    pauseReason = reason
+    mirrorView.paused = true
+    session.reset()
+    refreshStatusUI()
   }
 
   @objc private func unlock() {
@@ -411,7 +447,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
 
-  private func resume() { mirrorView.paused = false }
+  private func resume() {
+    pauseReason = nil
+    errorBanner = nil
+    lastFrameAt = 0
+    mirrorView.paused = false
+    refreshStatusUI()
+  }
 
   // MARK: Stream
 
@@ -460,9 +502,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             Thread.sleep(forTimeInterval: 0.012)
           } catch {
-            self.showError("Waiting: \(error.localizedDescription)", hold: 4)
+            let message = error.localizedDescription
+            let busy = error is DisplayStreamError
+              || message.contains("mediastream")
+              || message.contains("(CoreDevice ")
             self.session.reset()
-            Thread.sleep(forTimeInterval: 1)
+            if busy {
+              // Do not auto-takeover: wait for the user to pause the other Mac and click.
+              self.mirrorView.paused = true
+              DispatchQueue.main.async {
+                self.pauseReason = .taken(message)
+                self.errorBanner = nil
+                self.refreshStatusUI()
+              }
+            } else {
+              self.showError("Waiting: \(message)", hold: 4)
+              Thread.sleep(forTimeInterval: 3)
+            }
           }
         }
       }

@@ -6,7 +6,7 @@ let package = Package(
   platforms: [.macOS(.v14)],
   dependencies: [
     .package(url: "https://github.com/tetratorus/lightpinky.git",
-             revision: "bb57b0574e3a1a2a8218141e46d1bc1628341285"),
+             revision: "b5146497cbf8048d5802553fd5ad2f322d1fbad8"),
   ],
   targets: [
     .target(name: "PhoneMirrorKit"),
