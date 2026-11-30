@@ -18,6 +18,7 @@ protocol PhoneLink: AnyObject {
   func openURL(_ url: String) throws
   func lock() throws
   func unlock() throws
+  func takeOver() throws
   func close()
 }
 
@@ -56,6 +57,7 @@ final class LightpinkyLink: PhoneLink {
     Self.loadUnlockCodeIfNeeded()
     try phone.unlock()
   }
+  func takeOver() throws { try phone.stopDisplayStreams() }
   func close() { phone.endDisplaySession() }
 
   private static func loadUnlockCodeIfNeeded() {
@@ -113,6 +115,7 @@ final class StillLink: PhoneLink {
   func openURL(_ url: String) throws { log("open \(url)") }
   func lock() throws { log("lock") }
   func unlock() throws { log("unlock") }
+  func takeOver() throws { log("takeOver") }
   func close() {}
 }
 

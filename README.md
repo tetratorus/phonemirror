@@ -26,7 +26,7 @@ swift build -c release && .build/release/phonemirror
 | Drop text / a link onto the window | Pastes the text / opens the link |
 | ⌘1, ⌘2, ⌘3 | Home Screen, App Switcher, Spotlight |
 | ⌘=, ⌘0, ⌘- | Larger, actual size, smaller window |
-| ⌘U, ⌘L, ⌘P, ⇧⌘R | Unlock (uses `IPHONE_UNLOCK_CODE`), lock, pause/resume stream, reset tunnel |
+| ⌘U, ⌘L, ⌘P, ⇧⌘P, ⇧⌘R | Unlock (uses `IPHONE_UNLOCK_CODE`), lock, pause/resume stream, take over stream, reset tunnel |
 
 The window follows the phone's rotation and remembers its position.
 

@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       item("Unlock", #selector(unlock), "u"),
       item("Lock", #selector(pressLock), "l"),
       item("Pause / Resume", #selector(togglePause), "p"),
+      item("Take Over Stream", #selector(takeOver), "p", [.command, .shift]),
       .separator(),
       item("Reset Tunnel…", #selector(hardResetTunnel), "r", [.command, .shift]),
     ])
@@ -388,6 +389,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     mirrorView.paused = true
     session.reset()
     refreshStatusUI()
+  }
+
+  @objc private func takeOver() {
+    beginOp("Taking over…")
+    perform("Take Over") { [weak self] link in
+      try link.takeOver()
+      DispatchQueue.main.async {
+        self?.resume()
+        self?.endOp()
+      }
+    }
   }
 
   @objc private func unlock() {
