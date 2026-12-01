@@ -25,6 +25,7 @@ protocol PhoneLink: AnyObject {
 /// A paired iPhone through LightpinkyCore's native CoreDevice channels.
 final class LightpinkyLink: PhoneLink {
   private let phone: Phone
+  private var lastFrameGeneration: UInt64 = 0
 
   init() throws {
     let devices = try PhoneInfo.discover()
@@ -38,10 +39,11 @@ final class LightpinkyLink: PhoneLink {
   }
 
   func frame(wait: Double) throws -> CGImage? {
-    try phone.videoFrame(wait: wait, maxAge: 2, reconnect: false)
+    try phone.nextVideoFrame(wait: wait, maxAge: 2, reconnect: false, since: &lastFrameGeneration)
   }
   func status() throws -> (orientation: String, locked: Bool) {
-    (try phone.orientation(), try phone.power()["Locked"] as? Bool ?? false)
+    let state = try phone.power()
+    return (state["Orientation"] as? String ?? "rot0", state["Locked"] as? Bool ?? false)
   }
   func touch(x: Double, y: Double, down: Bool) throws { try phone.touch(x: x, y: y, down: down) }
   func gesture(x1: Double, y1: Double, x2: Double, y2: Double, duration: Double) throws {
@@ -57,8 +59,24 @@ final class LightpinkyLink: PhoneLink {
     Self.loadUnlockCodeIfNeeded()
     try phone.unlock()
   }
-  func takeOver() throws { try phone.stopDisplayStreams() }
-  func close() { phone.endDisplaySession() }
+  func takeOver() throws {
+    PhonePause.resume()
+    try phone.stopDisplayStreams()
+    let overrideBin = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("repo/ai/ascii-iphone-screenshot/bin/phoneframes").path
+    if FileManager.default.isExecutableFile(atPath: overrideBin) {
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: overrideBin)
+      proc.arguments = [ProcessInfo.processInfo.environment["IPHONE_DEVICE"] ?? "auto", "--override"]
+      proc.standardOutput = FileHandle.nullDevice
+      proc.standardError = FileHandle.nullDevice
+      if (try? proc.run()) != nil { proc.waitUntilExit() }
+    }
+  }
+  func close() {
+    lastFrameGeneration = 0
+    phone.endDisplaySession()
+  }
 
   private static func loadUnlockCodeIfNeeded() {
     if let existing = ProcessInfo.processInfo.environment["IPHONE_UNLOCK_CODE"], !existing.isEmpty {

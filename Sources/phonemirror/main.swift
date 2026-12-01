@@ -159,7 +159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     window.addTitlebarAccessoryViewController(accessory)
 
     healthTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-      self?.refreshStatusUI()
+      guard let self else { return }
+      if !self.mirrorView.paused && self.isExternallyPaused() {
+        self.pause(reason: .user)
+        return
+      }
+      self.refreshStatusUI()
     }
 
     mirrorView = MirrorView(frame: NSRect(origin: .zero, size: rect.size))
@@ -459,7 +464,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
 
+  private var aipPausePath: String {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("repo/ai/ascii-iphone-screenshot/.paused").path
+  }
+
+  private func isExternallyPaused() -> Bool {
+    PhonePause.isPaused() || FileManager.default.fileExists(atPath: aipPausePath)
+  }
+
+  private func clearExternalPause() {
+    PhonePause.resume()
+    try? FileManager.default.removeItem(atPath: aipPausePath)
+  }
+
   private func resume() {
+    clearExternalPause()
     pauseReason = nil
     errorBanner = nil
     lastFrameAt = 0
@@ -481,6 +501,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       var locked = false
 
       while self.streamRunning {
+        if !self.mirrorView.paused && self.isExternallyPaused() {
+          self.mirrorView.paused = true
+          self.session.reset()
+          DispatchQueue.main.async {
+            self.pauseReason = .user
+            self.errorBanner = nil
+            self.refreshStatusUI()
+          }
+          Thread.sleep(forTimeInterval: 0.2)
+          continue
+        }
         if self.session.hasPendingInput || self.mirrorView.paused {
           Thread.sleep(forTimeInterval: 0.01)
           continue
@@ -488,14 +519,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         autoreleasepool {
           do {
             let now = ProcessInfo.processInfo.systemUptime
-            if now - lastStatus >= 1 {
+            if now - lastStatus >= 3 && !self.session.hasPendingInput {
               lastStatus = now
               if let status = try? self.session.read({ try $0.status() }) {
                 orientation = Orientation(reported: status.orientation)
                 locked = status.locked
               }
             }
-            if let image = try self.session.read({ try $0.frame(wait: 0.05) }) {
+            if let image = try self.session.read({ try $0.frame(wait: 0.03) }) {
               frames += 1
               let now = ProcessInfo.processInfo.systemUptime
               if now - windowStart >= 1 {
@@ -511,13 +542,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.lastFrameAt = ProcessInfo.processInfo.systemUptime
                 self.refreshStatusUI()
               }
+            } else {
+              Thread.sleep(forTimeInterval: 0.008)
             }
-            Thread.sleep(forTimeInterval: 0.012)
           } catch {
             let message = error.localizedDescription
             let busy = error is DisplayStreamError
               || message.contains("mediastream")
-              || message.contains("(CoreDevice ")
             self.session.reset()
             if busy {
               // Do not auto-takeover: wait for the user to pause the other Mac and click.
