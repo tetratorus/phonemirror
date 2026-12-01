@@ -573,6 +573,7 @@ private extension CGFloat {
   var nonZero: CGFloat? { self == 0 ? nil : self }
 }
 
+signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let delegate = AppDelegate()
