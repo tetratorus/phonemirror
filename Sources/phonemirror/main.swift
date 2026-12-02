@@ -6,6 +6,7 @@ import PhoneMirrorKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private enum PauseReason {
     case user
+    case external
     case locked
     case taken(String)
   }
@@ -160,9 +161,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     healthTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
       guard let self else { return }
-      if !self.mirrorView.paused && self.isExternallyPaused() {
-        self.pause(reason: .user)
-        return
+      if self.isExternallyPaused() {
+        if case .external? = self.pauseReason { return }
+        self.activeOp = nil
+        self.errorBanner = nil
+        self.pause(reason: .external)
+      } else if case .external? = self.pauseReason {
+        self.resume()
       }
       self.refreshStatusUI()
     }
@@ -262,6 +267,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       tip = "\(err.text)\nTip: ⇧⌘R Reset Tunnel"
     } else if mirrorView.paused {
       switch pauseReason {
+      case .external:
+        color = .systemGray
+        text = "Paused by aip"
+        tip = "Use aip resume on this Mac or aip override to take ownership."
       case .user:
         color = .systemGray
         text = "Paused · ⌘P or click"
@@ -308,7 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   private func perform(_ what: String, _ work: @escaping (PhoneLink) throws -> Void) {
-    session.perform(work) { [weak self] err in self?.showError("\(what): \(err)") }
+    guard !isExternallyPaused() else { return }
+    session.perform({ [weak self] link in
+      guard self?.isExternallyPaused() == false else { return }
+      try work(link)
+    }) { [weak self] err in self?.showError("\(what): \(err)") }
   }
 
   private func wireInput() {
@@ -371,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   @objc private func pressLock() {
+    guard !isExternallyPaused() else { return }
     // The video stream wakes the display, so stop reading frames until asked.
     pauseReason = .locked
     mirrorView.paused = true
@@ -398,16 +412,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   @objc private func takeOver() {
     beginOp("Taking over…")
-    perform("Take Over") { [weak self] link in
+    session.perform({ [weak self] link in
       try link.takeOver()
       DispatchQueue.main.async {
         self?.resume()
         self?.endOp()
       }
-    }
+    }) { [weak self] err in self?.showError("Take Over: \(err)") }
   }
 
   @objc private func unlock() {
+    guard !isExternallyPaused() else { return }
     resume()
     beginOp("Unlocking…")
     perform("Unlock") { [weak self] link in
@@ -417,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   @objc private func hardResetTunnel() {
-    guard !isResetting else { return }
+    guard !isResetting, !isExternallyPaused() else { return }
     isResetting = true
     mirrorView.paused = true
     beginOp("Resetting tunnel…")
@@ -470,16 +485,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   private func isExternallyPaused() -> Bool {
-    PhonePause.isPaused() || FileManager.default.fileExists(atPath: aipPausePath)
-  }
-
-  private func clearExternalPause() {
-    PhonePause.resume()
-    try? FileManager.default.removeItem(atPath: aipPausePath)
+    if PhonePause.isPaused() || FileManager.default.fileExists(atPath: aipPausePath) { return true }
+    if ProcessInfo.processInfo.environment["PHONEMIRROR_STILL"] != nil { return false }
+    let fd = open(PhonePause.defaultPath + ".owner", O_RDONLY | O_CLOEXEC)
+    guard fd >= 0 else { return true }
+    defer { close(fd) }
+    // The local recorder holds an exclusive lock only after checking ownership.
+    return flock(fd, LOCK_SH | LOCK_NB) == 0 || errno != EWOULDBLOCK
   }
 
   private func resume() {
-    clearExternalPause()
+    guard !isExternallyPaused() else { return }
     pauseReason = nil
     errorBanner = nil
     lastFrameAt = 0
@@ -501,14 +517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       var locked = false
 
       while self.streamRunning {
-        if !self.mirrorView.paused && self.isExternallyPaused() {
-          self.mirrorView.paused = true
-          self.session.reset()
-          DispatchQueue.main.async {
-            self.pauseReason = .user
-            self.errorBanner = nil
-            self.refreshStatusUI()
-          }
+        if self.isExternallyPaused() {
           Thread.sleep(forTimeInterval: 0.2)
           continue
         }
@@ -536,6 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               }
               let shownOrientation = orientation, shownLocked = locked, shownFPS = fps
               DispatchQueue.main.async {
+                guard !self.mirrorView.paused && !self.isExternallyPaused() else { return }
                 if self.mirrorView.update(frame: image, orientation: shownOrientation) { self.fitWindow() }
                 self.locked = shownLocked
                 self.lastFPS = shownFPS

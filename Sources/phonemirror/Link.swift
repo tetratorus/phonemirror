@@ -60,17 +60,21 @@ final class LightpinkyLink: PhoneLink {
     try phone.unlock()
   }
   func takeOver() throws {
-    PhonePause.resume()
-    try phone.stopDisplayStreams()
     let overrideBin = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("repo/ai/ascii-iphone-screenshot/bin/phoneframes").path
     if FileManager.default.isExecutableFile(atPath: overrideBin) {
       let proc = Process()
       proc.executableURL = URL(fileURLWithPath: overrideBin)
-      proc.arguments = [ProcessInfo.processInfo.environment["IPHONE_DEVICE"] ?? "auto", "--override"]
+      proc.arguments = [phone.info.udid, "--override", "--pause-file",
+                        URL(fileURLWithPath: overrideBin).deletingLastPathComponent()
+                          .deletingLastPathComponent().appendingPathComponent(".paused").path]
       proc.standardOutput = FileHandle.nullDevice
       proc.standardError = FileHandle.nullDevice
-      if (try? proc.run()) != nil { proc.waitUntilExit() }
+      try proc.run()
+      proc.waitUntilExit()
+      guard proc.terminationStatus == 0 else { throw PhoneError("aip override failed") }
+    } else {
+      throw PhoneError("Install the aip recorder before taking over the stream")
     }
   }
   func close() {
